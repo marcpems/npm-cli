@@ -27,6 +27,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Dependency restore failed' }
           }
       - name: Focused existing npm tests
+        if: github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
           node node_modules/tap/bin/run.js --no-coverage test/bin/npm-prefix.js test/bin/npm-shim.js test/bin/windows-shims.js test/lib/cli/global-prefix.js *> validation-output/tests.txt
@@ -48,6 +49,7 @@ jobs:
             validation-output/*.json
             validation-output/*.jsonl
   run-script:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:

@@ -139,11 +139,14 @@ try:
             for stem in ("npm", "npx"):
                 trace = OUT / f"node-starts-{variant}-{mode}-{stem}.jsonl"
                 env = environment(variant, mode)
-                env["NODE_OPTIONS"] = f'--require "{OUT / "record-start.cjs"}"'
+                env["NODE_OPTIONS"] = "--require=" + str(OUT / "record-start.cjs")
                 env["PUBLIC_NODE_START_LOG"] = str(trace)
                 result = subprocess.run(command(mode, stem, ["--version"]), cwd=project,
                                         env=env, capture_output=True, text=True, timeout=30)
-                assert result.returncode == 0 and result.stdout.strip() == "12.2.0"
+                observed = {"exit": result.returncode, "stdout": result.stdout,
+                            "stderr": result.stderr, "node_options": env["NODE_OPTIONS"]}
+                (OUT / f"node-probe-{variant}-{mode}-{stem}.json").write_text(json.dumps(observed))
+                assert result.returncode == 0 and result.stdout.strip() == "12.2.0", observed
                 starts = [json.loads(line) for line in trace.read_text().splitlines()]
                 assert len(starts) == (2 if variant == "baseline" else 1), starts
         for pair in range(5):
