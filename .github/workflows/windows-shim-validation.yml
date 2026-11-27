@@ -43,7 +43,10 @@ jobs:
         if: always()
         with:
           name: windows-npm-evidence
-          path: validation-output
+          path: |
+            validation-output/*.txt
+            validation-output/*.json
+            validation-output/*.jsonl
   run-script:
     runs-on: windows-latest
     timeout-minutes: 15

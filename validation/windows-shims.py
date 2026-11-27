@@ -50,7 +50,11 @@ layout = OUT / "layout"
 (layout / "node_modules").mkdir(parents=True, exist_ok=True)
 subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J",
                 str(layout / "node_modules" / "npm"), str(ROOT)], check=True)
-(OUT / "empty.npmrc").write_text("")
+(OUT / "user.npmrc").write_text("")
+(OUT / "global.npmrc").write_text("")
+(OUT / "record-start.cjs").write_text(
+    "require('node:fs').appendFileSync(process.env.PUBLIC_NODE_START_LOG,"
+    " JSON.stringify({pid:process.pid,argv:process.argv})+'\\n')\n")
 payload = {"package/package.json": json.dumps({
     "name": "public-arithmetic-fixture", "version": "1.0.0", "main": "index.js",
     "scripts": {"postinstall": "node postinstall.js"}}),
@@ -68,8 +72,8 @@ with tarfile.open(OUT / "fixture.tgz", "w:gz") as archive:
 def environment(variant, mode):
     env = {k: v for k, v in os.environ.items()
            if not k.lower().startswith("npm_") and k.upper() != "NODE_OPTIONS"}
-    env.update(npm_config_userconfig=str(OUT / "empty.npmrc"),
-               npm_config_globalconfig=str(OUT / "empty.npmrc"),
+    env.update(npm_config_userconfig=str(OUT / "user.npmrc"),
+               npm_config_globalconfig=str(OUT / "global.npmrc"),
                npm_config_prefix=str(OUT / "no-global-install"),
                npm_config_cache=str(OUT / f"cache-{variant}-{mode}"),
                NODE_COMPILE_CACHE=str(OUT / f"compile-{variant}-{mode}"),
@@ -125,18 +129,31 @@ try:
             (project / "package.json").write_text(json.dumps({
                 "name": "public-offline-fixture", "version": "1.0.0", "private": True,
                 "scripts": {"test": "node --test --test-reporter=tap"},
+                "allowScripts": {"file:../fixture.tgz": True},
                 "dependencies": {"public-arithmetic-fixture": "file:../fixture.tgz"}}))
             (project / "arithmetic.test.js").write_text(test_source)
             select(variant)
             execute(variant, mode, "warm-install", ["install", "--offline", "--no-audit", "--no-fund"])
             verify(variant, mode)
             execute(variant, mode, "warm-test", ["test"])
+            for stem in ("npm", "npx"):
+                trace = OUT / f"node-starts-{variant}-{mode}-{stem}.jsonl"
+                env = environment(variant, mode)
+                env["NODE_OPTIONS"] = f'--require "{OUT / "record-start.cjs"}"'
+                env["PUBLIC_NODE_START_LOG"] = str(trace)
+                result = subprocess.run(command(mode, stem, ["--version"]), cwd=project,
+                                        env=env, capture_output=True, text=True, timeout=30)
+                assert result.returncode == 0 and result.stdout.strip() == "12.2.0"
+                starts = [json.loads(line) for line in trace.read_text().splitlines()]
+                assert len(starts) == (2 if variant == "baseline" else 1), starts
         for pair in range(5):
             for variant in (("baseline", "candidate") if pair % 2 == 0
                             else ("candidate", "baseline")):
                 select(variant)
                 project = OUT / f"project-{variant}-{mode}"
-                execute(variant, mode, f"pair-{pair}-version", ["--version"], measured=True)
+                version = execute(variant, mode, f"pair-{pair}-version",
+                                  ["--version"], measured=True)
+                assert version.stdout.strip() == "12.2.0"
                 start = time.perf_counter()
                 shutil.rmtree(project / "node_modules")
                 execute(variant, mode, f"pair-{pair}-install",
