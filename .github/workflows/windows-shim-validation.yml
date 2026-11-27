@@ -1,0 +1,74 @@
+name: Public Windows npm validation
+on:
+  push:
+    branches: [validation/windows-shims-20261127]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cli:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26.13.0
+      - name: Restore missing development dependencies
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force validation-output | Out-Null
+          node node_modules/tap/bin/run.js --version *> validation-output/dependency-probe.txt
+          if ($LASTEXITCODE -ne 0) {
+            if (-not (Select-String -Quiet -Path validation-output/dependency-probe.txt -Pattern 'MODULE_NOT_FOUND')) { throw 'Unexpected tap probe failure' }
+            node scripts/resetdeps.js *> validation-output/restore.txt
+            if ($LASTEXITCODE -ne 0) { throw 'Dependency restore failed' }
+          }
+      - name: Focused existing npm tests
+        shell: pwsh
+        run: |
+          node node_modules/tap/bin/run.js --no-coverage test/bin/npm-prefix.js test/bin/npm-shim.js test/bin/windows-shims.js test/lib/cli/global-prefix.js *> validation-output/tests.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Focused npm tests failed' }
+          Push-Location workspaces/config
+          node ../../node_modules/tap/bin/run.js --no-coverage test/index.js *> ../../validation-output/config-tests.txt
+          $result = $LASTEXITCODE
+          Pop-Location
+          if ($result -ne 0) { throw 'Config tests failed' }
+      - name: Matched synthetic offline workload
+        shell: pwsh
+        run: python validation/windows-shims.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: windows-npm-evidence
+          path: validation-output
+  run-script:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: npm/run-script
+          ref: 20f79760e4237293547b374f388b3bef42d33adf
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26.13.0
+      - name: Focused existing lifecycle tests
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force validation-output | Out-Null
+          node node_modules/tap/bin/run.js --version *> validation-output/dependency-probe.txt
+          if ($LASTEXITCODE -ne 0) {
+            if (-not (Select-String -Quiet -Path validation-output/dependency-probe.txt -Pattern 'MODULE_NOT_FOUND')) { throw 'Unexpected tap probe failure' }
+            npm install --ignore-scripts --no-audit --no-fund *> validation-output/restore.txt
+            if ($LASTEXITCODE -ne 0) { throw 'Dependency restore failed' }
+          }
+          node node_modules/tap/bin/run.js --no-coverage test/make-spawn-args.js test/run-script-pkg.js test/signal-manager.js *> validation-output/tests.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Focused lifecycle tests failed' }
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: windows-run-script-evidence
+          path: validation-output
